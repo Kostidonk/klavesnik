@@ -1,3 +1,5 @@
+# Klávesník
+
 Píše za vás text v libovolném okně, vámi nastavenou rychlostí a s úmyslnými překlepy.
 
 - Píše do libovolného okna, které je právě aktivní, s odpočtem, abyste do něj mohli nejprve kliknout.
