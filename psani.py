@@ -8,32 +8,27 @@ from pynput.keyboard import Controller, Key, Listener
 kb = Controller()
 stop_flag = threading.Event()
 
-ROWS = ["qwertzuiop", "asdfghjkl", "yxcvbnm"]
-ROW_OFFSET = [0.0, 0.25, 0.75]
-DIAKRITIKA = set("áéíóúůýčďěňřšťžÁÉÍÓÚŮÝČĎĚŇŘŠŤŽ")
+ROWS = ("qwertzuiop", "asdfghjkl", "yxcvbnm")  # Czech QWERTZ
+ROW_OFFSET = (0.0, 0.25, 0.75)
+DIAKRITIKA = frozenset("áéíóúůýčďěňřšťžÁÉÍÓÚŮÝČĎĚŇŘŠŤŽ")
+
+# key -> (x, row, index in row); built once instead of scanning rows per character
+KEYS = {ch: (i + ROW_OFFSET[r], r, i) for r, row in enumerate(ROWS) for i, ch in enumerate(row)}
 
 
 def neighbor(ch):
-    low = ch.lower()
-    for row in ROWS:
-        if low in row:
-            i = row.index(low)
-            opts = []
-            if i > 0:
-                opts.append(row[i - 1])
-            if i < len(row) - 1:
-                opts.append(row[i + 1])
-            if opts:
-                w = random.choice(opts)
-                return w.upper() if ch.isupper() else w
-    return None
+    k = KEYS.get(ch.lower())
+    if not k:
+        return None
+    row, i = ROWS[k[1]], k[2]
+    w = random.choice(row[max(i - 1, 0):i] + row[i + 1:i + 2])  # every row has >= 2 keys
+    return w.upper() if ch.isupper() else w
+
 
 def key_pos(ch):
-    low = ch.lower()
-    for r, row in enumerate(ROWS):
-        if low in row:
-            return (row.index(low) + ROW_OFFSET[r], r)
-    return None
+    k = KEYS.get(ch.lower())
+    return k[:2] if k else None
+
 
 def pick_error(text, i, natural, positions):
     c = text[i]
@@ -56,6 +51,7 @@ def pick_error(text, i, natural, positions):
         return [text[i + 1], c], 2
     return [c, c], 1
 
+
 def build_plan(text, mistakes, natural=True):
     if natural:
         candidates = [i for i, c in enumerate(text) if c.isalpha()]
@@ -74,6 +70,7 @@ def build_plan(text, mistakes, natural=True):
             plan.append(text[i])
             i += 1
     return plan
+
 
 def char_weight(prev, a):
     w = 1.0
@@ -102,12 +99,7 @@ def build_delays(plan, duration, natural=True):
         if natural:
             speed = 1.0 + (speed * random.lognormvariate(0, 0.07) - 1.0) * 0.95
             speed = min(1.3, max(0.75, speed))
-            w = random.lognormvariate(0, 0.33) * speed
-        else:
-            w = random.uniform(0.8, 1.2)
-
-        if natural:
-            w *= char_weight(prev, a)
+            w = random.lognormvariate(0, 0.33) * speed * char_weight(prev, a)
             if a == "\n":
                 w += random.uniform(2.0, 6.0)
             elif a == " ":
@@ -117,8 +109,10 @@ def build_delays(plan, duration, natural=True):
                     w += random.uniform(0.8, 2.0)
             elif prev == " " and random.random() < 0.10:
                 w += random.uniform(2.0, 6.0)
-        elif a in " \n.,;:!?":
-            w *= 2.2
+        else:
+            w = random.uniform(0.8, 1.2)
+            if a in " \n.,;:!?":
+                w *= 2.2
         prev = a
         weights.append(w)
     total = sum(weights)
@@ -133,32 +127,23 @@ def press(a):
         kb.type(a)
 
 
-def compute_duration(plan, mode, value):
-    if mode == "cpm":
-        return len(plan) / value * 60.0
-    return value
-
-
 def worker(text, mode, value, mistakes, countdown, natural, set_status, done):
     try:
         for s in range(countdown, 0, -1):
-            if stop_flag.is_set():
+            set_status(f"Začínám za {s} s - klikni do cílového okna…")
+            if stop_flag.wait(1):
                 set_status("Přerušeno.")
                 return
-            set_status(f"Začínám za {s} s - klikni do cílového okna…")
-            time.sleep(1)
 
         plan = build_plan(text, mistakes, natural)
-        duration = compute_duration(plan, mode, value)
+        duration = len(plan) / value * 60.0 if mode == "cpm" else value
         delays = build_delays(plan, duration, natural)
         start = time.perf_counter()
         t = 0.0
         for n, (a, d) in enumerate(zip(plan, delays), 1):
             t += d
-            wait = start + t - time.perf_counter()
-            if wait > 0:
-                time.sleep(wait)
-            if stop_flag.is_set():
+            # Event.wait instead of sleep: ESC also interrupts the long pauses
+            if stop_flag.wait(max(start + t - time.perf_counter(), 0)):
                 set_status("Přerušeno (ESC).")
                 return
             press(a)
@@ -169,9 +154,7 @@ def worker(text, mode, value, mistakes, countdown, natural, set_status, done):
         done()
 
 
-def on_key(key):
-    if key == Key.esc:
-        stop_flag.set()
-
-
-Listener(on_press=on_key, daemon=True).start()
+def start_esc_listener():
+    """Start the global ESC hook (called from main, not at import time)."""
+    Listener(on_press=lambda key: stop_flag.set() if key == Key.esc else None,
+             daemon=True).start()

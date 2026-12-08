@@ -9,7 +9,7 @@ import mss
 from PIL import Image, ImageDraw, ImageTk
 
 import ocr
-from psani import stop_flag, worker
+from psani import start_esc_listener, stop_flag, worker
 
 if sys.platform == "win32":
     try:
@@ -112,6 +112,7 @@ def draw_arrow(size=112, color=None):
 
 
 def main():
+    start_esc_listener()
     ctk.set_appearance_mode("light")
     root = ctk.CTk(fg_color=BG)
     root.title("Klávesník")

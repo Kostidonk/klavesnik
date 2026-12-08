@@ -1,7 +1,12 @@
+import logging
 import re
 import threading
 
 import numpy as np
+
+_engine = None
+_lock = threading.Lock()
+
 
 def boxes_to_text(res, join_lines=True):
     items = []
@@ -52,15 +57,10 @@ def boxes_to_text(res, join_lines=True):
     return out
 
 
-_engine = None
-_lock = threading.Lock()
-
-
 def load():
     global _engine
     with _lock:
         if _engine is None:
-            import logging
             logging.getLogger("RapidOCR").setLevel(logging.ERROR)
             from rapidocr import ModelType, OCRVersion, RapidOCR
             engine = RapidOCR(params={
@@ -74,30 +74,15 @@ def load():
                 "Det.limit_type": "min",
                 "Det.limit_side_len": 400,
             })
-            engine(np.full((64, 256, 3), 255, dtype=np.uint8))
+            engine(np.full((64, 256, 3), 255, dtype=np.uint8))  # warm-up
             _engine = engine
         return _engine
 
 
-def _read(img, join_lines):
-    engine = load()
-    res = engine(np.array(img.convert("RGB")), use_det=True, use_cls=False, use_rec=True)
+def read_text(img, join_lines=True):
+    res = load()(np.array(img.convert("RGB")), use_det=True, use_cls=False, use_rec=True)
     if res is None or res.boxes is None or res.txts is None:
         return ""
-    items = [(b, t, sc) for b, t, sc in zip(res.boxes, res.txts, res.scores)
-             if sc >= 0.3]
-    return boxes_to_text(items, join_lines)
-
-
-def clean(txt, join_lines):
-    txt = txt.replace("\x0c", "").strip()
-    txt = re.sub(r"[ \t]{2,}", " ", txt)
-    if join_lines:
-        paras = re.split(r"\n\s*\n", txt)
-        paras = [re.sub(r"\s*\n\s*", " ", p).strip() for p in paras]
-        txt = "\n\n".join(p for p in paras if p)
-    return txt
-
-
-def read_text(img, join_lines=True):
-    return clean(_read(img, join_lines), join_lines)
+    items = [(b, t, sc) for b, t, sc in zip(res.boxes, res.txts, res.scores) if sc >= 0.3]
+    # line joining already happens in boxes_to_text; only collapse stray whitespace here
+    return re.sub(r"[ \t]{2,}", " ", boxes_to_text(items, join_lines)).strip()
