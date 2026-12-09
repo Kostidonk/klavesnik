@@ -1,12 +1,13 @@
-import logging
 import re
+import shutil
 import threading
+from pathlib import Path
 
-import numpy as np
+LANG = "cs"
+SCALE = 2
 
-_engine = None
+_ready = False
 _lock = threading.Lock()
-
 
 def boxes_to_text(res, join_lines=True):
     items = []
@@ -16,8 +17,7 @@ def boxes_to_text(res, join_lines=True):
             continue
         xs = [p[0] for p in box]
         ys = [p[1] for p in box]
-        items.append({"x0": min(xs), "yc": (min(ys) + max(ys)) / 2,
-                      "h": max(ys) - min(ys), "t": txt})
+        items.append({"x0": min(xs), "yc": (min(ys) + max(ys)) / 2, "h": max(ys) - min(ys), "t": txt})
     if not items:
         return ""
     hs = sorted(it["h"] for it in items)
@@ -56,33 +56,40 @@ def boxes_to_text(res, join_lines=True):
             out += "\n" + texts[k]
     return out
 
-
 def load():
-    global _engine
+    global _ready
     with _lock:
-        if _engine is None:
-            logging.getLogger("RapidOCR").setLevel(logging.ERROR)
-            from rapidocr import ModelType, OCRVersion, RapidOCR
-            engine = RapidOCR(params={
-                "Det.ocr_version": OCRVersion.PPOCRV6,
-                "Det.model_type": ModelType.SMALL,
-                "Rec.ocr_version": OCRVersion.PPOCRV6,
-                "Rec.model_type": ModelType.SMALL,
-                "Rec.lang_type": "cs",
-                "Global.use_cls": False,
-                "Det.unclip_ratio": 2.0,
-                "Det.limit_type": "min",
-                "Det.limit_side_len": 400,
-            })
-            engine(np.full((64, 256, 3), 255, dtype=np.uint8))  # warm-up
-            _engine = engine
-        return _engine
-
+        if not _ready:
+            import pytesseract # type: ignore
+            if not shutil.which("tesseract"):
+                exe = Path("C:/Program Files/Tesseract-OCR/tesseract.exe")
+                if not exe.is_file():
+                    raise RuntimeError("Tesseract není nainstalovaný nebo není v PATH (viz README).")
+                pytesseract.pytesseract.tesseract_cmd = str(exe)
+            if LANG not in pytesseract.get_languages(config=""):
+                raise RuntimeError(f"Tesseract nemá jazykovou sadu '{LANG}' (viz README).")
+            _ready = True
 
 def read_text(img, join_lines=True):
-    res = load()(np.array(img.convert("RGB")), use_det=True, use_cls=False, use_rec=True)
-    if res is None or res.boxes is None or res.txts is None:
-        return ""
-    items = [(b, t, sc) for b, t, sc in zip(res.boxes, res.txts, res.scores) if sc >= 0.3]
-    # line joining already happens in boxes_to_text; only collapse stray whitespace here
+    load()
+    import pytesseract # type: ignore
+    from PIL import Image
+
+    img = img.convert("L")
+    img = img.resize((img.width * SCALE, img.height * SCALE), Image.Resampling.LANCZOS)
+    d = pytesseract.image_to_data(img, lang=LANG, config="--psm 6", output_type=pytesseract.Output.DICT)
+
+    lines = {}
+    for i, word in enumerate(d["text"]):
+        word = word.strip()
+        if not word or float(d["conf"][i]) < 0:
+            continue
+        key = (d["block"][i], d["par_num"][i], d["line_num"][i])
+        l, t, w, h = d["left"][i], d["top"][i], d["width"][i], d["height"][i]
+        ln = lines.setdefault(key, {"l": l, "t": t, "r": l + w, "b": t + h, "w": []})
+        ln["l"], ln["t"] = min(ln["l"], l), min(ln["t"], t)
+        ln["r"], ln["b"] = max(ln["r"], l + w), max(ln["b"], t + h)
+        ln["w"].append(word)
+
+    items = [([(v["l"], v["t"]), (v["r"], v["t"]), (v["r"], v["b"]), (v["l"], v["b"])], " ".join(v["w"]), 1.0) for v in lines.values()]
     return re.sub(r"[ \t]{2,}", " ", boxes_to_text(items, join_lines)).strip()
