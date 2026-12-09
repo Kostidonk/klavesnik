@@ -332,7 +332,7 @@ def main():
         try:
             ocr.load()
         except ImportError:
-            err = "OCR není nainstalované (pip install rapidocr onnxruntime)."
+            err = "OCR není nainstalované (pip install pytesseract)."
         except Exception as e:
             err = f"OCR se nepodařilo načíst: {e}"
         root.after(0, lambda: ocr_loaded(err))
