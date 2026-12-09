@@ -27,7 +27,7 @@ py --version
 ### 2. Získání zdrojového kódu
 
 ```powershell
-git clone <your-repo-url>
+git clone https://github.com/Kostidonk/klavesnik.git
 cd klavesnik
 ```
 
