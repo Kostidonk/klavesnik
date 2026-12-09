@@ -3,6 +3,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+from tkinter import messagebox
 
 import customtkinter as ctk
 import mss
@@ -86,6 +87,7 @@ SURFACE = "#FFFFFF"
 TEXT = "#0F172A"
 TEXT2 = "#64748B"
 MUTED = "#94A3B8"
+ERROR = "#DC2626"
 ACCENT = "#4CA1F4"
 ACCENT_HOVER = "#3B8DE0"
 ACCENT_SOFT = "#E8F3FE"
@@ -256,8 +258,18 @@ def main():
                               fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#FFFFFF",
                               text_color_disabled=TEXT2)
     start_btn.grid(row=0, column=0, columnspan=2, sticky="ew")
-    ctk.CTkLabel(foot, textvariable=status, font=F(13), text_color=TEXT2, anchor="w",
-                 justify="left", wraplength=560).grid(row=1, column=0, sticky="w", pady=(12, 0))
+    status_lbl = ctk.CTkLabel(foot, textvariable=status, font=F(13), text_color=TEXT2, anchor="w",
+                              justify="left", wraplength=560)
+    status_lbl.grid(row=1, column=0, sticky="w", pady=(12, 0))
+    err_flag = {"on": False}
+
+    def on_status(*_):
+        # red + bold only for the message set by alert(); any later status resets it
+        status_lbl.configure(text_color=ERROR if err_flag["on"] else TEXT2,
+                             font=F(13, "bold" if err_flag["on"] else "normal"))
+        err_flag["on"] = False
+
+    status.trace_add("write", on_status)
     label(foot, "ESC zastaví psaní", 13, "normal", MUTED).grid(row=1, column=1, sticky="e", pady=(12, 0))
 
     set_mode("sec")
@@ -280,15 +292,30 @@ def main():
         status.set(f"Načteno {len(txt)} znaků. Zkontroluj text a dej Start.")
         ocr_btn.configure(state="normal")
 
-    def ocr_error(msg):
+    def alert(msg):
+        """Show an error where it can't be missed, even if the window is minimized."""
+        err_flag["on"] = True
         status.set(msg)
+        if root.state() == "iconic":
+            root.deiconify()
+        root.lift()
+        root.attributes("-topmost", True)
+        root.after(300, lambda: root.attributes("-topmost", False))
+        root.bell()
+        messagebox.showerror("Klávesník - chyba OCR", msg, parent=root)
+
+    def ocr_error(msg, popup=True):
         ocr_btn.configure(state="normal")
+        if popup:
+            alert(msg)
+        else:
+            status.set(msg)
 
     def ocr_thread(img, join_lines):
         try:
             txt = ocr.read_text(img, join_lines)
             if not txt:
-                root.after(0, lambda: ocr_error("Nic se nepodařilo přečíst - zkus označit větší oblast."))
+                root.after(0, lambda: ocr_error("Nic se nepodařilo přečíst - zkus označit větší oblast.", False))
             else:
                 root.after(0, lambda: insert_text(txt))
         except Exception as e:
@@ -323,7 +350,7 @@ def main():
         ocr_state["loading"] = False
         ocr_btn.configure(state="normal", text=OCR_LABEL)
         if err:
-            status.set(err)
+            alert(err)
         elif status.get().startswith("Načítám OCR"):
             status.set("OCR je připravené.")
 
